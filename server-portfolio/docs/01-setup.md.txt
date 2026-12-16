@@ -1,0 +1,90 @@
+サーバー構築〜GitHub公開 手順書
+対象：VirtualBox に Ubuntu Server を入れ終えた状態から ゴール：構築した内容を記録し、GitHub にアップロードする 目安時間：3〜4時間
+0. 作業前の準備
+[ ] VirtualBox で Ubuntu VM が起動できる
+[ ] VM のユーザー名とパスワードを控えている
+[ ] メモ用のテキストエディタ（VS Code 推奨）を開いておく
+[ ] 作業メモ用に PC 上へフォルダ server-portfolio を作る（例：C:\Users\あなた\server-portfolio、Mac は ~/server-portfolio）
+作業中のルール：コマンドと結果、詰まった点は、その場でメモに残す。 あとで README にそのまま使えます。
+1. スナップショットを取る（作業前）
+1.  VM を起動していれば、いったんシャットダウンする
+2.  VirtualBox マネージャーで対象の VM を選ぶ
+3.  右上の「スナップショット」タブ →「取る」
+4.  名前を 01_install_done、説明に「Ubuntu 導入直後」と入力して OK
+これで、失敗してもここに戻せます。
+2. ネットワークをブリッジにする
+目的：PC のターミナルから VM に SSH できるようにする。
+1.  VM をシャットダウンした状態で「設定」→「ネットワーク」を開く
+2.  「アダプター1」の「割り当て」を「ブリッジアダプター」にする
+3.  「名前」は、いま PC が使っている接続（Wi-Fi か有線）を選ぶ
+4.  OK で保存し、VM を起動してログインする
+IP アドレスの確認
+ip asu
+enp0s3 などの項目にある inet 192.168.x.x/24 が VM の IP です。控えておきます。
+192.168 で始まらない（10.0.2.15 のまま）場合は、ブリッジになっていません。手順 2 を見直してください。
+3. システムを更新する
+sudo apt update
+sudo apt upgrade -y
+• 途中で紫色の画面が出たら、基本は Enter（デフォルト）で進めてよい
+• 「再起動が必要」と出たら sudo reboot を実行し、再ログインする
+4. SSH サーバーを入れて接続する
+VM 側
+sudo apt install openssh-server -y
+sudo systemctl status ssh
+active (running) と出れば OK。q で抜けます。
+PC 側（Windows は PowerShell、Mac は ターミナル）
+ssh ユーザー名@VMのIP
+• 初回は Are you sure you want to continue connecting と聞かれるので yes
+• パスワードを入力してログインできれば成功
+• ここから先の VM 作業は、PC のターミナルから行うとコピペできて楽です
+つながらないとき
+• ping VMのIP が通るか確認する
+• VM で sudo systemctl start ssh を試す
+• ネットワークがブリッジになっているか再確認する
+5. SSH 鍵認証にする
+5-1. PC 側で鍵を作る
+ssh-keygen -t ed25519
+• 保存先は Enter（デフォルト）
+• パスフレーズは、空でも可（慣れたら設定する）
+~/.ssh/id_ed25519（秘密鍵）と id_ed25519.pub（公開鍵）ができます。秘密鍵は絶対に他人に渡さず、GitHub にも上げません。
+5-2. 公開鍵を VM に登録する
+Mac / Linux：
+ssh-copy-id ユーザー名@VMのIP
+Windows（PowerShell には ssh-copy-id がないため）：
+type $env:USERPROFILE\.ssh\id_ed25519.pub | ssh ユーザー名@VMのIP "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
+5-3. 鍵でログインできるか確認する
+新しいターミナルを開き、ssh ユーザー名@VMのIP を実行します。パスワードを聞かれずに入れれば成功です。
+6. パスワードログインを禁止する
+必ず手順 5-3 が成功してから行う。 失敗すると VM に入れなくなります。入れなくなったら VirtualBox のコンソール画面から直接ログインして直せます。
+sudo nano /etc/ssh/sshd_config
+次の行を探して変更します（# が付いていたら外す）。
+PasswordAuthentication no
+PermitRootLogin no
+保存は Ctrl+O → Enter、終了は Ctrl+X。
+上書き設定がないか確認する
+sudo grep -r PasswordAuthentication /etc/ssh/sshd_config.d/
+yes と書かれたファイルがあれば、そのファイルも no に直します。
+構文チェックと反映
+sudo sshd -t
+sudo systemctl restart ssh
+sudo sshd -T | grep passwordauthentication
+最後のコマンドで passwordauthentication no と出れば完了です。現在のターミナルは閉じず、別のターミナルから鍵でログインできることを再確認します。
+7. ファイアウォール（ufw）を設定する
+sudo ufw allow OpenSSH
+sudo ufw allow 'Nginx HTTP'
+sudo ufw enable
+sudo ufw status verbose
+• Nginx HTTP のプロファイルは Nginx 導入後でないと存在しないため、エラーになったら手順 8 のあとに実行する
+• 必ず allow OpenSSH を先に行ってから enable する（先に有効化すると SSH が切れます）
+• enable の確認で y を入力
+8. Nginx を導入する
+sudo apt install nginx -y
+sudo systemctl status nginx
+active (running) を確認し、PC のブラウザで http://VMのIP を開きます。「Welcome to nginx!」 が表示されれば成功です。
+表示されない場合：
+• sudo ufw status で 80 番（Nginx HTTP）が許可されているか確認
+• sudo systemctl start nginx を実行
+• ブリッジ設定と IP を再確認
+ページを自分用に書き換える（任意・おすすめ）
+echo "<h1>My first server</h1>" | sudo tee /var/www/html/index.html
+ブラウザを再読み込みして表示が変われば OK です。
